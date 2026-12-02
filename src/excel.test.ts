@@ -16,7 +16,7 @@ const workbookFile = (sheets: Record<string, Record<string, unknown>[]>) => {
 };
 
 describe("Excel import", () => {
-  it("imports classes, subjects, exam dates, and sessions", async () => {
+  it("imports classes, subjects, exam dates, languages, and ranges", async () => {
     const imported = await importClassesWorkbook(
       workbookFile({
         Classes: [
@@ -27,13 +27,23 @@ describe("Excel import", () => {
             Active: "Yes",
           },
         ],
-        "Subjects & Exams": [
+        "Subjects & Exam Dates": [
           {
             Class: "10 A",
             Subject: "Mathematics",
             Type: "Normal",
             "Exam Date": "2026-12-10",
             Session: "Forenoon",
+          },
+        ],
+        "Second Languages": [{ Language: "Malayalam" }, { Language: "Hindi" }],
+        "Language Ranges": [
+          {
+            Class: "10 A",
+            Language: "Malayalam",
+            "From Roll": 1,
+            "To Roll": 20,
+            "Roll Numbers": "1-5, 8, 10-20",
           },
         ],
       }),
@@ -47,6 +57,35 @@ describe("Excel import", () => {
       session: "Forenoon",
       subject: "Mathematics",
     });
+    expect(imported.languages).toEqual(["Malayalam", "Hindi"]);
+    expect(imported.classes[0].languageRanges).toEqual([
+      expect.objectContaining({
+        language: "Malayalam",
+        fromRoll: 1,
+        toRoll: 20,
+        rolls: "1-5, 8, 10-20",
+      }),
+    ]);
+  });
+
+  it("keeps compatibility with the former subject sheet name", async () => {
+    const imported = await importClassesWorkbook(
+      workbookFile({
+        Classes: [{ Class: "9 B", "Student Count": 30 }],
+        "Subjects & Exams": [
+          {
+            Class: "9 B",
+            Subject: "Science",
+            Type: "Normal",
+            "Exam Date": "2026-12-11",
+            Session: "Afternoon",
+          },
+        ],
+      }),
+      emptyProject(),
+    );
+
+    expect(imported.timetable[0]).toMatchObject({ subject: "Science" });
   });
 
   it("imports and merges rooms by name", async () => {

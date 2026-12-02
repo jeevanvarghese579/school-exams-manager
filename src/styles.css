@@ -1298,11 +1298,20 @@ th {
   }
   .duty-matrix th:nth-child(2),
   .duty-matrix td:nth-child(2) {
-    width: 13%;
+    width: 11%;
+  }
+  .duty-matrix th:nth-child(3),
+  .duty-matrix td:nth-child(3) {
+    width: 25%;
   }
   .duty-matrix td:first-child,
-  .duty-matrix td:nth-child(2) {
+  .duty-matrix td:nth-child(2),
+  .duty-matrix td:nth-child(3) {
     text-align: left;
+  }
+  .duty-exams {
+    font-size: 6.5pt;
+    line-height: 1.3;
   }
   .duty-teacher-line {
     display: block;

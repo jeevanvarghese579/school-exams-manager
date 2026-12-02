@@ -960,8 +960,12 @@ function Classes({
         classes: imported.classes,
         timetable: imported.timetable,
         exam: { ...p.exam, sessions: imported.sessions },
+        languages: imported.languages,
       });
-      alert("Classes, subjects, and exam dates imported successfully.");
+      setRawLanguages(imported.languages.join(", "));
+      alert(
+        "Classes, subjects, exam dates, second languages, and language ranges imported successfully.",
+      );
     } catch (error) {
       alert(
         error instanceof Error
@@ -4463,6 +4467,7 @@ function LegacyDutyReport({
           <tr>
             <th>Date</th>
             <th>Session</th>
+            <th>Exams conducted</th>
             <th>Room</th>
             <th>Teacher</th>
           </tr>
@@ -4474,6 +4479,7 @@ function LegacyDutyReport({
               <tr key={`${duty.roomId}-${duty.teacherId}`}>
                 <td>{formatDate(plan.date)}</td>
                 <td>{plan.session}</td>
+                <td>{examsConducted(p, plan.date, plan.session)}</td>
                 <td>{rooms.find((room) => room.id === duty.roomId)?.name}</td>
                 <td>
                   {p.teachers.find((teacher) => teacher.id === duty.teacherId)
@@ -4486,7 +4492,24 @@ function LegacyDutyReport({
     </PrintPage>
   );
 }
-function DutyReport({ p, plan, rooms, settings }: PrintDocumentProps) {
+function examsConducted(p: Project, date: string, session: string) {
+  const exams = p.timetable
+    .filter(
+      (entry) =>
+        entry.date === date && entry.session === session && entry.type !== "none",
+    )
+    .map((entry) => {
+      const className =
+        p.classes.find((group) => group.id === entry.classId)?.name ?? "Class";
+      const subject = entry.subjectCode
+        ? `${entry.subject} (${entry.subjectCode})`
+        : entry.subject;
+      return `${className}: ${subject}`;
+    });
+  return [...new Set(exams)].join("; ") || "—";
+}
+
+function DutyReport({ p, plan, rooms, duties, settings }: PrintDocumentProps) {
   const rosterAssignments = p.dutyAssignments ?? [];
   if (!rosterAssignments.length)
     return (
@@ -4494,7 +4517,7 @@ function DutyReport({ p, plan, rooms, settings }: PrintDocumentProps) {
         p={p}
         plan={plan}
         rooms={rooms}
-        duties={[]}
+        duties={duties}
         candidates={[]}
         settings={settings}
       />
@@ -4529,6 +4552,7 @@ function DutyReport({ p, plan, rooms, settings }: PrintDocumentProps) {
           <tr>
             <th>Date</th>
             <th>Session</th>
+            <th>Exams conducted</th>
             {rooms.map((room) => (
               <th key={room.id}>{room.name}</th>
             ))}
@@ -4542,6 +4566,9 @@ function DutyReport({ p, plan, rooms, settings }: PrintDocumentProps) {
               <tr key={`${item.date}-${item.session}`}>
                 <td>{firstDateRow ? formatDate(item.date) : ""}</td>
                 <td>{item.session}</td>
+                <td className="duty-exams">
+                  {examsConducted(p, item.date, item.session)}
+                </td>
                 {rooms.map((room) => {
                   const hallAssignments = rosterAssignments
                       .filter(

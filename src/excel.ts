@@ -68,7 +68,7 @@ export function exportClassesWorkbook(project: Project) {
   );
   addSheet(
     workbook,
-    "Subjects & Exams",
+    "Subjects & Exam Dates",
     project.classes.flatMap((group) =>
       (group.subjects ?? []).map((subject) => {
         const exam = project.timetable.find(
@@ -88,6 +88,26 @@ export function exportClassesWorkbook(project: Project) {
       }),
     ),
     [24, 30, 18, 14, 18, 16],
+  );
+  addSheet(
+    workbook,
+    "Second Languages",
+    project.languages.map((language) => ({ Language: language })),
+    [30],
+  );
+  addSheet(
+    workbook,
+    "Language Ranges",
+    project.classes.flatMap((group) =>
+      (group.languageRanges ?? []).map((range) => ({
+        Class: group.name,
+        Language: range.language,
+        "Roll Numbers": range.rolls ?? "",
+        "From Roll": range.fromRoll,
+        "To Roll": range.toRoll,
+      })),
+    ),
+    [24, 26, 40, 14, 14],
   );
   XLSX.writeFile(workbook, `${safeName(project.name)}-classes-subjects-exams.xlsx`);
 }
@@ -127,7 +147,10 @@ export async function importClassesWorkbook(file: File, project: Project) {
 
   const timetable = project.timetable.map((entry) => ({ ...entry }));
   const importedSessions = new Set(project.exam.sessions);
-  for (const row of rows(workbook, "Subjects & Exams")) {
+  const subjectRows = rows(workbook, "Subjects & Exam Dates");
+  for (const row of subjectRows.length
+    ? subjectRows
+    : rows(workbook, "Subjects & Exams")) {
     const className = text(row.Class);
     const subjectName = text(row.Subject);
     if (!className || !subjectName) continue;
@@ -170,7 +193,46 @@ export async function importClassesWorkbook(file: File, project: Project) {
     if (existingIndex >= 0) timetable[existingIndex] = next;
     else timetable.push(next);
   }
-  return { classes, timetable, sessions: [...importedSessions] };
+
+  const languages = new Set(project.languages);
+  for (const row of rows(workbook, "Second Languages")) {
+    const language = text(row.Language);
+    if (language) languages.add(language);
+  }
+
+  const rangesByClass = new Map<string, NonNullable<ClassGroup["languageRanges"]>>();
+  for (const row of rows(workbook, "Language Ranges")) {
+    const className = text(row.Class);
+    const language = text(row.Language);
+    if (!className || !language) continue;
+    const group = classes.find(
+      (item) => item.name.trim().toLowerCase() === className.toLowerCase(),
+    );
+    if (!group) continue;
+    languages.add(language);
+    const ranges = rangesByClass.get(group.id) ?? [];
+    const fromRoll = Math.max(0, number(row["From Roll"], group.rollStart));
+    const toRoll = Math.max(fromRoll, number(row["To Roll"], fromRoll));
+    ranges.push({
+      id: uid(),
+      language,
+      fromRoll,
+      toRoll,
+      rolls: text(row["Roll Numbers"]) || undefined,
+    });
+    rangesByClass.set(group.id, ranges);
+  }
+  for (const group of classes) {
+    const importedRanges = rangesByClass.get(group.id);
+    if (importedRanges) group.languageRanges = importedRanges;
+  }
+
+  return {
+    classes,
+    timetable,
+    sessions: [...importedSessions],
+    languages: [...languages],
+  };
 }
 
 export function exportRoomsWorkbook(project: Project) {
