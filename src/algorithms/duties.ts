@@ -18,6 +18,16 @@ export interface DutySegment {
   share: number;
 }
 
+export function teacherUnavailableOn(
+  teacher: Teacher,
+  date: string,
+  session?: string,
+) {
+  return teacher.unavailable.some(
+    (value) => value === date || value === `${date}|${session ?? ""}`,
+  );
+}
+
 function halfDutyUnits(hallCount: number, teacherCount: number): number[] {
   if (teacherCount < 1) return [];
   const totalUnits = hallCount * 2;
@@ -126,9 +136,57 @@ export function allocateFlexibleDuties(
   halls: DutyHall[],
   teacherIds: string[],
   mode: FlexibleDutyMode,
+  isUnavailable?: (teacherId: string, hall: DutyHall) => boolean,
 ): DutyRosterAssignment[] {
   if (!teacherIds.length) return [];
   const segments = createDutySegments(halls.length, teacherIds.length, mode);
+  if (isUnavailable) {
+    const result: DutyRosterAssignment[] = [];
+    for (const segment of segments) {
+      const hall = halls[segment.hallIndex];
+      const teacherId = teacherIds
+        .filter(
+          (id) =>
+            !isUnavailable(id, hall) &&
+            !result.some(
+              (item) =>
+                item.teacherId === id &&
+                item.date === hall.date &&
+                item.session === hall.session,
+            ),
+        )
+        .sort((a, b) => {
+          const total = (id: string) =>
+            result
+              .filter((item) => item.teacherId === id)
+              .reduce((sum, item) => sum + (item.share ?? 1), 0);
+          const onDate = (id: string) =>
+            result.filter(
+              (item) => item.teacherId === id && item.date === hall.date,
+            ).length;
+          const inRoom = (id: string) =>
+            result.filter(
+              (item) => item.teacherId === id && item.roomId === hall.roomId,
+            ).length;
+          return (
+            total(a) - total(b) ||
+            onDate(a) - onDate(b) ||
+            inRoom(a) - inRoom(b) ||
+            a.localeCompare(b)
+          );
+        })[0];
+      if (!teacherId) continue;
+      result.push({
+        date: hall.date,
+        session: hall.session,
+        roomId: hall.roomId,
+        slot: segment.slot,
+        share: segment.share,
+        teacherId,
+      });
+    }
+    return result;
+  }
   if (mode === "half") {
     const units = halfDutyUnits(halls.length, teacherIds.length);
     const remaining = new Map(
@@ -225,4 +283,4 @@ export function allocateFlexibleDuties(
   });
 }
 
-export function allocateDuties(roomIds:string[], teachers:Teacher[], key:string, count=1, locked:DutyAssignment[]=[]):DutyAssignment[]{const out=[...locked], used=new Set(locked.map(x=>x.teacherId)); for(const roomId of roomIds)for(let n=0;n<count;n++){if(locked.some(x=>x.roomId===roomId))continue;const choices=teachers.filter(t=>!t.unavailable.includes(key)&&!used.has(t.id)&&(t.maxDuties===undefined||out.filter(x=>x.teacherId===t.id).length<t.maxDuties)).sort((a,b)=>out.filter(x=>x.teacherId===a.id).length-out.filter(x=>x.teacherId===b.id).length);if(choices[0]){out.push({roomId,teacherId:choices[0].id});used.add(choices[0].id);}}return out;}
+export function allocateDuties(roomIds:string[], teachers:Teacher[], key:string, count=1, locked:DutyAssignment[]=[]):DutyAssignment[]{const out=[...locked], used=new Set(locked.map(x=>x.teacherId)); const [date, session] = key.split("|"); for(const roomId of roomIds)for(let n=0;n<count;n++){if(locked.some(x=>x.roomId===roomId))continue;const choices=teachers.filter(t=>!teacherUnavailableOn(t,date,session)&&!used.has(t.id)&&(t.maxDuties===undefined||out.filter(x=>x.teacherId===t.id).length<t.maxDuties)).sort((a,b)=>out.filter(x=>x.teacherId===a.id).length-out.filter(x=>x.teacherId===b.id).length);if(choices[0]){out.push({roomId,teacherId:choices[0].id});used.add(choices[0].id);}}return out;}

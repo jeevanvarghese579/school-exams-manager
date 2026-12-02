@@ -54,7 +54,9 @@ import {
   allocateDuties,
   allocateFlexibleDuties,
   createDutySegments,
+  teacherUnavailableOn,
 } from "./algorithms/duties";
+import { occupiedRoomIdsForCandidateCount } from "./algorithms/dutyRooms";
 import {
   languageForRoll,
   validateLanguageRanges,
@@ -69,6 +71,12 @@ import {
   type PrintSettings,
   type ReportType,
 } from "./printLayout";
+import {
+  exportClassesWorkbook,
+  exportRoomsWorkbook,
+  importClassesWorkbook,
+  importRoomsWorkbook,
+} from "./excel";
 import "./styles.css";
 
 type View =
@@ -425,7 +433,6 @@ function App() {
     ["classes", "Classes, Subjects & Exam Dates", Users],
     ["rooms", "Rooms", MapPin],
     ["teachers", "Teachers Duty Allotment", GraduationCap],
-    ["seating", "Seating", BookOpen],
     ["reports", "Reports", Printer],
     ["about", "About", Archive],
   ];
@@ -941,6 +948,28 @@ function Classes({
   save: (project: Project) => void;
 }) {
   const [rawLanguages, setRawLanguages] = useState(p.languages.join(", "));
+  const classImportRef = useRef<HTMLInputElement>(null);
+  const importExcel = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const imported = await importClassesWorkbook(file, p);
+      save({
+        ...p,
+        classes: imported.classes,
+        timetable: imported.timetable,
+        exam: { ...p.exam, sessions: imported.sessions },
+      });
+      alert("Classes, subjects, and exam dates imported successfully.");
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? `Could not import this Excel file: ${error.message}`
+          : "Could not import this Excel file.",
+      );
+    }
+  };
   const add = () =>
     save({
       ...p,
@@ -1113,11 +1142,28 @@ function Classes({
     <section className="panel">
       <div className="row">
         <h2>Classes, Subjects & Exam Dates</h2>
-        <Button onClick={add}>
-          <Plus />
-          Add class
-        </Button>
+        <div className="actions">
+          <Button className="secondary" onClick={() => exportClassesWorkbook(p)}>
+            <Download size={16} />
+            Export Excel
+          </Button>
+          <Button className="secondary" onClick={() => classImportRef.current?.click()}>
+            <Upload size={16} />
+            Import Excel
+          </Button>
+          <Button onClick={add}>
+            <Plus />
+            Add class
+          </Button>
+        </div>
       </div>
+      <input
+        ref={classImportRef}
+        className="visually-hidden"
+        type="file"
+        accept=".xlsx,.xls"
+        onChange={importExcel}
+      />
       <p className="muted">
         Individual active student records are used when present; otherwise roll
         numbers are generated from the class count.
@@ -1517,6 +1563,22 @@ type ProjectEditorProps = {
   update: (key: keyof Project, value: unknown) => void;
 };
 function Rooms({ p, update }: ProjectEditorProps) {
+  const roomImportRef = useRef<HTMLInputElement>(null);
+  const importExcel = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      update("rooms", await importRoomsWorkbook(file, p));
+      alert("Rooms imported successfully.");
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? `Could not import this Excel file: ${error.message}`
+          : "Could not import this Excel file.",
+      );
+    }
+  };
   const add = () =>
     update("rooms", [
       ...p.rooms,
@@ -1546,11 +1608,28 @@ function Rooms({ p, update }: ProjectEditorProps) {
             placement.
           </p>
         </div>
-        <Button onClick={add}>
-          <Plus />
-          Add room
-        </Button>
+        <div className="actions">
+          <Button className="secondary" onClick={() => exportRoomsWorkbook(p)}>
+            <Download size={16} />
+            Export Excel
+          </Button>
+          <Button className="secondary" onClick={() => roomImportRef.current?.click()}>
+            <Upload size={16} />
+            Import Excel
+          </Button>
+          <Button onClick={add}>
+            <Plus />
+            Add room
+          </Button>
+        </div>
       </div>
+      <input
+        ref={roomImportRef}
+        className="visually-hidden"
+        type="file"
+        accept=".xlsx,.xls"
+        onChange={importExcel}
+      />
       <div className="room-editor-list">
         {p.rooms.map((room) => (
           <article className="room-editor" key={room.id}>
@@ -2309,7 +2388,11 @@ function Teachers({
   save,
 }: ProjectEditorProps & { save: (project: Project) => void }) {
   const [teacherName, setTeacherName] = useState("");
-  const dutyAssignments = p.dutyAssignments ?? [];
+  const [leaveDrafts, setLeaveDrafts] = useState<Record<string, string>>({});
+  const dutyAssignments = useMemo(
+    () => p.dutyAssignments ?? [],
+    [p.dutyAssignments],
+  );
   const sessions = useMemo(
     () =>
       [
@@ -2342,15 +2425,63 @@ function Teachers({
       ),
     [p.exam.sessions, p.timetable],
   );
-  const rooms = p.rooms.filter((room) => room.active);
+  const activeRooms = useMemo(
+    () => p.rooms.filter((room) => room.active),
+    [p.rooms],
+  );
+  const occupiedRoomsBySession = useMemo(
+    () =>
+      new Map(
+        sessions.map((item) => {
+          const occupiedIds = occupiedRoomIdsForCandidateCount(
+            p.rooms,
+            candidatesFor(p, item.date, item.session).length,
+          );
+          return [
+            `${item.date}|${item.session}`,
+            activeRooms.filter((room) => occupiedIds.has(room.id)),
+          ];
+        }),
+      ),
+    [activeRooms, p, sessions],
+  );
+  const roomsForSession = (date: string, session: string) =>
+    occupiedRoomsBySession.get(`${date}|${session}`) ?? [];
+  const dutySessions = useMemo(
+    () =>
+      sessions.filter(
+        (item) =>
+          (occupiedRoomsBySession.get(`${item.date}|${item.session}`) ?? [])
+            .length > 0,
+      ),
+    [occupiedRoomsBySession, sessions],
+  );
   const dutyMode = p.rules.dutyMode ?? "standard";
   const halls = useMemo(
     () =>
-      sessions.flatMap((item) =>
-        rooms.map((room) => ({ ...item, room, roomId: room.id })),
+      dutySessions.flatMap((item) =>
+        (
+          occupiedRoomsBySession.get(`${item.date}|${item.session}`) ?? []
+        ).map((room) => ({ ...item, room, roomId: room.id })),
       ),
-    [rooms, sessions],
+    [dutySessions, occupiedRoomsBySession],
   );
+  const validHallKeys = useMemo(
+    () =>
+      new Set(
+        halls.map((hall) => `${hall.date}|${hall.session}|${hall.roomId}`),
+      ),
+    [halls],
+  );
+  useEffect(() => {
+    const valid = dutyAssignments.filter((assignment) =>
+      validHallKeys.has(
+        `${assignment.date}|${assignment.session}|${assignment.roomId}`,
+      ),
+    );
+    if (valid.length !== dutyAssignments.length)
+      update("dutyAssignments", valid);
+  }, [dutyAssignments, update, validHallKeys]);
   const slots = useMemo(
     () => {
       if (dutyMode === "standard")
@@ -2410,8 +2541,11 @@ function Teachers({
     teacherId: string,
     target: (typeof slots)[number],
     ignored: string[] = [],
-  ) =>
-    !dutyAssignments.some((assignment) => {
+  ) => {
+    const teacher = p.teachers.find((item) => item.id === teacherId);
+    if (!teacher || teacherUnavailableOn(teacher, target.date, target.session))
+      return false;
+    return !dutyAssignments.some((assignment) => {
       const key = `${assignment.date}|${assignment.session}|${assignment.roomId}|${assignment.slot}`;
       return (
         !ignored.includes(key) &&
@@ -2422,7 +2556,13 @@ function Teachers({
           assignment.roomId === target.room.id)
       );
     });
+  };
   const assign = (target: (typeof slots)[number], teacherId: string) => {
+    const teacher = p.teachers.find((item) => item.id === teacherId);
+    if (teacher && teacherUnavailableOn(teacher, target.date, target.session)) {
+      alert(`${teacher.name} is on leave on ${formatDate(target.date)}.`);
+      return;
+    }
     if (!canAssign(teacherId, target, [target.key])) {
       alert("This teacher already has a duty in this date and session.");
       return;
@@ -2506,6 +2646,15 @@ function Teachers({
         item.date === date &&
         /afternoon/i.test(item.session),
     );
+  const unavailableForHall = (
+    teacherId: string,
+    hall: { date: string; session: string },
+  ) => {
+    const teacher = p.teachers.find((item) => item.id === teacherId);
+    return Boolean(
+      teacher && teacherUnavailableOn(teacher, hall.date, hall.session),
+    );
+  };
   const setDutyMode = (mode: "half" | "absolute-equal", enabled: boolean) => {
     const nextMode = enabled ? mode : "standard";
     const teacherIds = [...p.teachers]
@@ -2514,7 +2663,12 @@ function Teachers({
     const nextAssignments =
       nextMode === "standard"
         ? []
-        : allocateFlexibleDuties(halls, teacherIds, nextMode);
+        : allocateFlexibleDuties(
+            halls,
+            teacherIds,
+            nextMode,
+            unavailableForHall,
+          );
     save({
       ...p,
       rules: {
@@ -2534,7 +2688,12 @@ function Teachers({
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((teacher) => teacher.id);
       saveAssignments(
-        allocateFlexibleDuties(halls, teacherIds, dutyMode),
+        allocateFlexibleDuties(
+          halls,
+          teacherIds,
+          dutyMode,
+          unavailableForHall,
+        ),
       );
       return;
     }
@@ -2559,7 +2718,11 @@ function Teachers({
       );
       const sessionIndex = /afternoon/i.test(slot.session) ? 1 : 0;
       const teacher = p.teachers
-        .filter((item) => !used.has(item.id))
+        .filter(
+          (item) =>
+            !used.has(item.id) &&
+            !teacherUnavailableOn(item, slot.date, slot.session),
+        )
         .sort((a, b) => {
           const aCount = countsByTeacher.get(a.id) ?? [0, 0];
           const bCount = countsByTeacher.get(b.id) ?? [0, 0];
@@ -2691,6 +2854,81 @@ function Teachers({
                   {formatDutyCount(afternoon)} · Total{" "}
                   {formatDutyCount(forenoon + afternoon)}
                 </small>
+                <div className="teacher-leave-editor">
+                  <label>
+                    Leave date
+                    <input
+                      type="date"
+                      value={leaveDrafts[teacher.id] ?? ""}
+                      onChange={(event) =>
+                        setLeaveDrafts((current) => ({
+                          ...current,
+                          [teacher.id]: event.target.value,
+                        }))
+                      }
+                    />
+                  </label>
+                  <Button
+                    className="secondary"
+                    disabled={!leaveDrafts[teacher.id]}
+                    onClick={() => {
+                      const leaveDate = leaveDrafts[teacher.id];
+                      if (!leaveDate) return;
+                      save({
+                        ...p,
+                        teachers: p.teachers.map((item) =>
+                          item.id === teacher.id
+                            ? {
+                                ...item,
+                                unavailable: [
+                                  ...new Set([...item.unavailable, leaveDate]),
+                                ].sort(),
+                              }
+                            : item,
+                        ),
+                        dutyAssignments: dutyAssignments.filter(
+                          (assignment) =>
+                            assignment.teacherId !== teacher.id ||
+                            assignment.date !== leaveDate,
+                        ),
+                      });
+                      setLeaveDrafts((current) => ({
+                        ...current,
+                        [teacher.id]: "",
+                      }));
+                    }}
+                  >
+                    Add leave
+                  </Button>
+                </div>
+                {teacher.unavailable.length > 0 && (
+                  <div className="teacher-leave-dates">
+                    {teacher.unavailable.map((leaveDate) => (
+                      <button
+                        key={leaveDate}
+                        type="button"
+                        title="Remove leave date"
+                        onClick={() =>
+                          update(
+                            "teachers",
+                            p.teachers.map((item) =>
+                              item.id === teacher.id
+                                ? {
+                                    ...item,
+                                    unavailable: item.unavailable.filter(
+                                      (value) => value !== leaveDate,
+                                    ),
+                                  }
+                                : item,
+                            ),
+                          )
+                        }
+                      >
+                        {formatDate(leaveDate.split("|")[0])} ×
+                      </button>
+                    ))}
+                  </div>
+                )}
               </article>
             );
           })}
@@ -2740,13 +2978,13 @@ function Teachers({
             divided as needed so every teacher receives exactly the same total.
           </p>
         )}
-        {!sessions.length || !rooms.length ? (
+        {!dutySessions.length ? (
           <p className="warning">
-            Add active exam timetable sessions and rooms to create the duty
-            roster.
+            Add exam timetable entries, students, and enough active room seats
+            to create the duty roster.
           </p>
         ) : (
-          sessions.map((item) => (
+          dutySessions.map((item) => (
             <article
               className="duty-session"
               key={`${item.date}|${item.session}`}
@@ -2755,7 +2993,7 @@ function Teachers({
                 {formatDate(item.date)} · {item.session}
               </h3>
               <div className="duty-room-grid">
-                {rooms.map((room) => {
+                {roomsForSession(item.date, item.session).map((room) => {
                   const roomSlots = slots.filter(
                     (slot) =>
                       slot.date === item.date &&
@@ -2930,10 +3168,20 @@ function buildSeatingForSession(
   nextPlan.session = session;
   nextPlan.lockedBenchIds =
     preserveLocks && sameSession ? (currentPlan.lockedBenchIds ?? []) : [];
+  const roomBySeat = new Map(
+    roomSeats(p.rooms).map((seat) => [seat.id, seat.roomId]),
+  );
+  const occupiedRoomIds = [
+    ...new Set(
+      nextPlan.assignments
+        .map((assignment) => roomBySeat.get(assignment.seatId))
+        .filter((roomId): roomId is string => Boolean(roomId)),
+    ),
+  ];
   return {
     plan: nextPlan,
     duties: allocateDuties(
-      p.rooms.filter((room) => room.active).map((room) => room.id),
+      occupiedRoomIds,
       p.teachers,
       `${date}|${session}`,
       p.rules.invigilatorsPerRoom,

@@ -4,6 +4,7 @@ import {
   allocateDuties,
   allocateFlexibleDuties,
   createDutySegments,
+  teacherUnavailableOn,
 } from "./duties";
 
 it("honours unavailable teachers and distributes duties", () => {
@@ -17,6 +18,32 @@ it("honours unavailable teachers and distributes duties", () => {
   );
   expect(result).toHaveLength(1);
   expect(result[0].teacherId).toBe("y");
+});
+
+it("treats a whole leave date as unavailable for every session", () => {
+  const teacher = { id: "x", name: "X", unavailable: ["2026-09-03"] };
+  expect(teacherUnavailableOn(teacher, "2026-09-03", "Forenoon")).toBe(true);
+  expect(teacherUnavailableOn(teacher, "2026-09-03", "Afternoon")).toBe(true);
+  expect(teacherUnavailableOn(teacher, "2026-09-04", "Forenoon")).toBe(false);
+});
+
+it("avoids teachers on leave in flexible duty modes", () => {
+  const halls = [
+    { date: "2026-09-03", session: "Forenoon", roomId: "a" },
+    { date: "2026-09-04", session: "Forenoon", roomId: "a" },
+  ];
+  const assignments = allocateFlexibleDuties(
+    halls,
+    ["leave", "available"],
+    "half",
+    (teacherId, hall) =>
+      teacherId === "leave" && hall.date === "2026-09-03",
+  );
+  expect(
+    assignments.some(
+      (item) => item.teacherId === "leave" && item.date === "2026-09-03",
+    ),
+  ).toBe(false);
 });
 
 it("uses the smallest hall split that produces absolutely equal duties", () => {
