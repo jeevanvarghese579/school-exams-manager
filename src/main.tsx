@@ -74,8 +74,10 @@ import {
 import {
   exportClassesWorkbook,
   exportRoomsWorkbook,
+  exportTeacherDutiesWorkbook,
   importClassesWorkbook,
   importRoomsWorkbook,
+  importTeacherDutiesWorkbook,
 } from "./excel";
 import "./styles.css";
 
@@ -2393,6 +2395,27 @@ function Teachers({
 }: ProjectEditorProps & { save: (project: Project) => void }) {
   const [teacherName, setTeacherName] = useState("");
   const [leaveDrafts, setLeaveDrafts] = useState<Record<string, string>>({});
+  const dutyImportRef = useRef<HTMLInputElement>(null);
+  const importExcel = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const imported = await importTeacherDutiesWorkbook(file, p);
+      save({
+        ...p,
+        teachers: imported.teachers,
+        dutyAssignments: imported.dutyAssignments,
+      });
+      alert("Teachers, leave dates, and duty allotments imported successfully.");
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? `Could not import this Excel file: ${error.message}`
+          : "Could not import this Excel file.",
+      );
+    }
+  };
   const dutyAssignments = useMemo(
     () => p.dutyAssignments ?? [],
     [p.dutyAssignments],
@@ -2947,6 +2970,20 @@ function Teachers({
             </p>
           </div>
           <div className="duty-roster-actions">
+            <Button
+              className="secondary"
+              onClick={() => exportTeacherDutiesWorkbook(p)}
+            >
+              <Download size={16} />
+              Export Excel
+            </Button>
+            <Button
+              className="secondary"
+              onClick={() => dutyImportRef.current?.click()}
+            >
+              <Upload size={16} />
+              Import Excel
+            </Button>
             <label className="duty-mode-toggle">
               <input
                 type="checkbox"
@@ -2970,6 +3007,13 @@ function Teachers({
             <Button onClick={autoAllot}>Auto allot fairly</Button>
           </div>
         </div>
+        <input
+          ref={dutyImportRef}
+          className="visually-hidden"
+          type="file"
+          accept=".xlsx,.xls"
+          onChange={importExcel}
+        />
         {dutyMode === "half" && (
           <p className="duty-mode-note">
             Whole duties are allotted first. Only the remaining halls are

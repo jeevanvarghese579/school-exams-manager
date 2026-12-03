@@ -211,6 +211,37 @@ describe("candidate mixing", () => {
       plan.conflicts.filter((item) => item.includes("same bench")),
     ).toHaveLength(0);
   });
+  it("intermixes language groups within the same class", () => {
+    const room = makeRoom({ rows: 2, columns: 2, seatsPerBench: 2 });
+    const people = [
+      ...[1, 2, 3, 4].map((roll) => ({
+        ...candidate("a", roll, "Malayalam"),
+        language: "Malayalam",
+      })),
+      ...[5, 6, 7, 8].map((roll) => ({
+        ...candidate("a", roll, "Hindi"),
+        language: "Hindi",
+      })),
+    ];
+    const plan = generateSeating(people, [room], rules);
+    const byId = new Map(people.map((item) => [item.id, item]));
+    const languages = snakeSeats([room]).map(
+      (seat) =>
+        byId.get(
+          plan.assignments.find((item) => item.seatId === seat.id)!.candidateId,
+        )!.language,
+    );
+    expect(languages).toEqual([
+      "Malayalam",
+      "Hindi",
+      "Malayalam",
+      "Hindi",
+      "Malayalam",
+      "Hindi",
+      "Malayalam",
+      "Hindi",
+    ]);
+  });
   it("keeps locked assignments and protected empty seats during regeneration", () => {
     const room = makeRoom({ rows: 1, columns: 2, seatsPerBench: 2 });
     const people = [candidate("a", 1), candidate("b", 1)];

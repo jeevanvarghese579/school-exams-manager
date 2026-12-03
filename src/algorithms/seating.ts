@@ -93,19 +93,22 @@ export const benchNumber = (room: Room, row: number, column: number) =>
 const rollCompare = (a: Candidate, b: Candidate) =>
   a.roll.localeCompare(b.roll, undefined, { numeric: true });
 
-/** Round-robin classes, preferring a different paper within the current bench. */
+const candidateQueueKey = (candidate: Candidate) =>
+  `${candidate.classId}\u0000${candidate.language ?? ""}`;
+
+/** Round-robin classes and language groups, preferring a different paper per bench. */
 export function interleaveCandidates(
   candidates: Candidate[],
   seatsPerBench: number,
 ): Candidate[] {
-  const classOrder = [
-    ...new Set(candidates.map((candidate) => candidate.classId)),
+  const queueOrder = [
+    ...new Set(candidates.map((candidate) => candidateQueueKey(candidate))),
   ];
   const queues = new Map(
-    classOrder.map((classId) => [
-      classId,
+    queueOrder.map((queueKey) => [
+      queueKey,
       candidates
-        .filter((candidate) => candidate.classId === classId)
+        .filter((candidate) => candidateQueueKey(candidate) === queueKey)
         .sort(rollCompare),
     ]),
   );
@@ -117,13 +120,13 @@ export function interleaveCandidates(
         .slice(Math.floor(result.length / seatsPerBench) * seatsPerBench)
         .map((candidate) => candidate.subject),
     );
-    const choices = classOrder
-      .map((classId) => ({
-        classId,
+    const choices = queueOrder
+      .map((queueKey) => ({
+        queueKey,
         offset:
-          (classOrder.indexOf(classId) - cursor + classOrder.length) %
-          classOrder.length,
-        candidate: queues.get(classId)?.[0],
+          (queueOrder.indexOf(queueKey) - cursor + queueOrder.length) %
+          queueOrder.length,
+        candidate: queues.get(queueKey)?.[0],
       }))
       .filter((choice) => choice.candidate);
     if (!choices.length) break;
@@ -134,8 +137,8 @@ export function interleaveCandidates(
         a.offset - b.offset,
     );
     const chosen = choices[0];
-    result.push(queues.get(chosen.classId)!.shift()!);
-    cursor = (classOrder.indexOf(chosen.classId) + 1) % classOrder.length;
+    result.push(queues.get(chosen.queueKey)!.shift()!);
+    cursor = (queueOrder.indexOf(chosen.queueKey) + 1) % queueOrder.length;
   }
   return result;
 }
@@ -235,26 +238,26 @@ export function generateSeating(
     );
 
   const assignments = [...validLocked];
-  const classOrder = [
-    ...new Set(remaining.map((candidate) => candidate.classId)),
+  const queueOrder = [
+    ...new Set(remaining.map((candidate) => candidateQueueKey(candidate))),
   ];
   const queues = new Map(
-    classOrder.map((classId) => [
-      classId,
+    queueOrder.map((queueKey) => [
+      queueKey,
       remaining
-        .filter((candidate) => candidate.classId === classId)
+        .filter((candidate) => candidateQueueKey(candidate) === queueKey)
         .sort(rollCompare),
     ]),
   );
   let cursor = 0;
   for (const seat of available) {
-    const choices = classOrder
-      .map((classId) => ({
-        classId,
-        candidate: queues.get(classId)?.[0],
+    const choices = queueOrder
+      .map((queueKey) => ({
+        queueKey,
+        candidate: queues.get(queueKey)?.[0],
         offset:
-          (classOrder.indexOf(classId) - cursor + classOrder.length) %
-          classOrder.length,
+          (queueOrder.indexOf(queueKey) - cursor + queueOrder.length) %
+          queueOrder.length,
       }))
       .filter((choice) => choice.candidate);
     if (!choices.length) break;
@@ -295,9 +298,9 @@ export function generateSeating(
       );
     });
     const chosen = choices[0];
-    const candidate = queues.get(chosen.classId)!.shift()!;
+    const candidate = queues.get(chosen.queueKey)!.shift()!;
     assignments.push({ seatId: seat.id, candidateId: candidate.id });
-    cursor = (classOrder.indexOf(chosen.classId) + 1) % classOrder.length;
+    cursor = (queueOrder.indexOf(chosen.queueKey) + 1) % queueOrder.length;
   }
   const conflicts = validateSeating(assignments, candidates, seats, rules);
   return {

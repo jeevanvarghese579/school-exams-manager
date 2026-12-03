@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
-import { importClassesWorkbook, importRoomsWorkbook } from "./excel";
+import {
+  createTeacherDutiesWorkbook,
+  importClassesWorkbook,
+  importRoomsWorkbook,
+  importTeacherDutiesWorkbook,
+} from "./excel";
 import { emptyProject } from "./models";
 
 const workbookFile = (sheets: Record<string, Record<string, unknown>[]>) => {
@@ -118,5 +123,68 @@ describe("Excel import", () => {
 
     expect(rooms).toHaveLength(1);
     expect(rooms[0]).toMatchObject({ id: "existing", rows: 4, columns: 5 });
+  });
+
+  it("exports and imports teachers, leave dates, and duty allotments", async () => {
+    const project = emptyProject();
+    project.rooms = [
+      {
+        id: "room-1",
+        name: "Hall A",
+        rows: 2,
+        columns: 2,
+        seatsPerBench: 2,
+        disabled: [],
+        active: true,
+      },
+    ];
+    const imported = await importTeacherDutiesWorkbook(
+      workbookFile({
+        Teachers: [{ Teacher: "Anitha", Department: "Science" }],
+        "Leave Dates": [
+          { Teacher: "Anitha", "Leave Date": "2026-12-10" },
+        ],
+        "Duty Allotment": [
+          {
+            Date: "2026-12-11",
+            Session: "Forenoon",
+            Room: "Hall A",
+            Slot: 1,
+            "Duty Share": 1,
+            Teacher: "Anitha",
+          },
+        ],
+      }),
+      project,
+    );
+
+    expect(imported.teachers[0]).toMatchObject({
+      name: "Anitha",
+      department: "Science",
+      unavailable: ["2026-12-10"],
+    });
+    expect(imported.dutyAssignments[0]).toMatchObject({
+      date: "2026-12-11",
+      session: "Forenoon",
+      roomId: "room-1",
+      teacherId: imported.teachers[0].id,
+    });
+
+    const exportedProject = {
+      ...project,
+      teachers: imported.teachers,
+      dutyAssignments: imported.dutyAssignments,
+    };
+    const workbook = createTeacherDutiesWorkbook(exportedProject);
+    expect(workbook.SheetNames).toEqual([
+      "Teachers",
+      "Leave Dates",
+      "Duty Allotment",
+    ]);
+    expect(
+      XLSX.utils.sheet_to_json(workbook.Sheets["Leave Dates"]),
+    ).toEqual([
+      { Teacher: "Anitha", "Leave Date": "2026-12-10", Session: "" },
+    ]);
   });
 });

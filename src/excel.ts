@@ -1,5 +1,11 @@
 import * as XLSX from "xlsx";
-import type { ClassGroup, Project, Room, TimetableEntry } from "./models";
+import type {
+  ClassGroup,
+  Project,
+  Room,
+  Teacher,
+  TimetableEntry,
+} from "./models";
 import { uid } from "./models";
 
 type SheetRow = Record<string, unknown>;
@@ -301,4 +307,163 @@ export async function importRoomsWorkbook(file: File, project: Project) {
     else rooms.push(next);
   }
   return rooms;
+}
+
+export function createTeacherDutiesWorkbook(project: Project) {
+  const workbook = XLSX.utils.book_new();
+  addSheet(
+    workbook,
+    "Teachers",
+    project.teachers.map((teacher) => ({
+      Teacher: teacher.name,
+      "Short Name": teacher.shortName ?? "",
+      Department: teacher.department ?? "",
+      Phone: teacher.phone ?? "",
+      "Max Duties": teacher.maxDuties ?? "",
+      Notes: teacher.notes ?? "",
+    })),
+    [28, 18, 22, 18, 14, 32],
+  );
+  addSheet(
+    workbook,
+    "Leave Dates",
+    project.teachers.flatMap((teacher) =>
+      teacher.unavailable.map((value) => {
+        const [leaveDate, session = ""] = value.split("|");
+        return {
+          Teacher: teacher.name,
+          "Leave Date": leaveDate,
+          Session: session,
+        };
+      }),
+    ),
+    [28, 16, 20],
+  );
+  addSheet(
+    workbook,
+    "Duty Allotment",
+    project.dutyAssignments.map((assignment) => ({
+      Date: assignment.date,
+      Session: assignment.session,
+      Room:
+        project.rooms.find((room) => room.id === assignment.roomId)?.name ?? "",
+      Slot: assignment.slot,
+      "Duty Share": assignment.share ?? 1,
+      Teacher:
+        project.teachers.find((teacher) => teacher.id === assignment.teacherId)
+          ?.name ?? "",
+    })),
+    [16, 20, 22, 10, 14, 28],
+  );
+  return workbook;
+}
+
+export function exportTeacherDutiesWorkbook(project: Project) {
+  XLSX.writeFile(
+    createTeacherDutiesWorkbook(project),
+    `${safeName(project.name)}-teacher-duties.xlsx`,
+  );
+}
+
+export async function importTeacherDutiesWorkbook(
+  file: File,
+  project: Project,
+) {
+  const workbook = XLSX.read(await file.arrayBuffer(), {
+    type: "array",
+    cellDates: true,
+  });
+  const teacherRows = rows(workbook, "Teachers");
+  if (!teacherRows.length)
+    throw new Error('The workbook needs a "Teachers" sheet with at least one row.');
+
+  const teachers = project.teachers.map((teacher) => ({ ...teacher }));
+  for (const row of teacherRows) {
+    const name = text(row.Teacher);
+    if (!name) continue;
+    const index = teachers.findIndex(
+      (teacher) => teacher.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    const existing = index >= 0 ? teachers[index] : undefined;
+    const maxDuties = text(row["Max Duties"]);
+    const next: Teacher = {
+      id: existing?.id ?? uid(),
+      name,
+      shortName: text(row["Short Name"]) || existing?.shortName,
+      department: text(row.Department) || existing?.department,
+      phone: text(row.Phone) || existing?.phone,
+      maxDuties: maxDuties
+        ? Math.max(0, number(maxDuties, existing?.maxDuties ?? 0))
+        : existing?.maxDuties,
+      unavailable: existing?.unavailable ?? [],
+      notes: text(row.Notes) || existing?.notes,
+    };
+    if (index >= 0) teachers[index] = next;
+    else teachers.push(next);
+  }
+
+  if (workbook.Sheets["Leave Dates"]) {
+    for (const teacher of teachers) teacher.unavailable = [];
+    for (const row of rows(workbook, "Leave Dates")) {
+      const teacherName = text(row.Teacher);
+      const leaveDate = date(row["Leave Date"]);
+      const session = text(row.Session);
+      const teacher = teachers.find(
+        (item) => item.name.trim().toLowerCase() === teacherName.toLowerCase(),
+      );
+      if (!teacher || !leaveDate) continue;
+      const unavailable = session ? `${leaveDate}|${session}` : leaveDate;
+      teacher.unavailable = [...new Set([...teacher.unavailable, unavailable])].sort();
+    }
+  }
+
+  let dutyAssignments = project.dutyAssignments.map((assignment) => ({
+    ...assignment,
+  }));
+  if (workbook.Sheets["Duty Allotment"]) {
+    dutyAssignments = [];
+    for (const row of rows(workbook, "Duty Allotment")) {
+      const dutyDate = date(row.Date);
+      const session = text(row.Session);
+      const roomName = text(row.Room);
+      const teacherName = text(row.Teacher);
+      const room = project.rooms.find(
+        (item) => item.name.trim().toLowerCase() === roomName.toLowerCase(),
+      );
+      const teacher = teachers.find(
+        (item) => item.name.trim().toLowerCase() === teacherName.toLowerCase(),
+      );
+      if (
+        !dutyDate ||
+        !session ||
+        !room ||
+        !teacher ||
+        teacher.unavailable.some(
+          (value) => value === dutyDate || value === `${dutyDate}|${session}`,
+        )
+      )
+        continue;
+      const slot = Math.max(1, Math.floor(number(row.Slot, 1)));
+      if (
+        dutyAssignments.some(
+          (assignment) =>
+            assignment.date === dutyDate &&
+            assignment.session === session &&
+            (assignment.teacherId === teacher.id ||
+              (assignment.roomId === room.id && assignment.slot === slot)),
+        )
+      )
+        continue;
+      dutyAssignments.push({
+        date: dutyDate,
+        session,
+        roomId: room.id,
+        slot,
+        share: Math.max(0, number(row["Duty Share"], 1)),
+        teacherId: teacher.id,
+      });
+    }
+  }
+
+  return { teachers, dutyAssignments };
 }
